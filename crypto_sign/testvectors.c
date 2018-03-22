@@ -92,21 +92,18 @@ int main(void)
     crypto_sign_keypair(pk, sk);
 
     printbytes(pk,CRYPTO_PUBLICKEYBYTES);
-    send_USART_str("\n");
     printbytes(sk,CRYPTO_SECRETKEYBYTES);
-    send_USART_str("\n");
 
     crypto_sign(sm, &smlen, mi, i, sk);
 
     printbytes(sm, smlen);
-    send_USART_str("\n");
 
     // By relying on m == sm we prevent having to allocate CRYPTO_BYTES twice
     r = crypto_sign_open(sm, &mlen, sm, smlen, pk);
 
     if(r)
     {
-      send_USART_str("ERROR: signature verification failed\n");
+      send_USART_str("ERROR: signature verification failed");
       send_USART_str("#");
       return -1;
     }
@@ -114,7 +111,7 @@ int main(void)
     {
       if(sm[j]!=mi[j])
       {
-        send_USART_str("ERROR: message recovery failed\n");
+        send_USART_str("ERROR: message recovery failed");
         send_USART_str("#");
         return -1;
       }
