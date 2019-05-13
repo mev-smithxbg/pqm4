@@ -4,10 +4,9 @@
 #include "poly.h"
 #include "pack_unpack.h"
 #include "poly_mul.h"
-#include "recon.h"
+#include "randombytes.h"
 #include "fips202.h"
 #include "SABER_params.h"
-#include "randombytes.h"
 
 
 
@@ -15,12 +14,16 @@
 	This routine generates a=[Matrix K x K] of 256-coefficient polynomials
 -------------------------------------------------------------------------------------*/
 
-void VectorMul(uint16_t pkcl[SABER_K][SABER_N],uint16_t skpv[SABER_K][SABER_N],uint16_t mod,uint16_t res[SABER_N]);
+#define h1 4 //2^(EQ-EP-1)
+
+#define h2 ( (1<<(SABER_EP-2)) - (1<<(SABER_EP-SABER_ET-1)) + (1<<(SABER_EQ-SABER_EP-1)) )
+
+void InnerProd(uint16_t pkcl[SABER_K][SABER_N],uint16_t skpv[SABER_K][SABER_N],uint16_t mod,uint16_t res[SABER_N]);
 void MatrixVectorMul(polyvec *a, uint16_t skpv[SABER_K][SABER_N], uint16_t res[SABER_K][SABER_N], uint16_t mod, int16_t transpose);
 
 void POL2MSG(uint16_t *message_dec_unpacked, unsigned char *message_dec);
 
-void GenMatrix(polyvec *a, const unsigned char *seed)
+static void GenMatrix(polyvec *a, const unsigned char *seed)
 {
   unsigned int one_vector=13*SABER_N/8;
   unsigned int byte_bank_length=SABER_K*SABER_K*one_vector;
@@ -37,7 +40,7 @@ void GenMatrix(polyvec *a, const unsigned char *seed)
   {
     for(j=0;j<SABER_K;j++)
     {
-	BS2POLq(buf+(i*SABER_K+j)*one_vector,temp_ar);
+	BS2POL(buf+(i*SABER_K+j)*one_vector,temp_ar);
 	for(k=0;k<SABER_N;k++){
 		a[i].vec[j].coeffs[k] = (temp_ar[k])& mod ;
 	}
@@ -52,17 +55,15 @@ void indcpa_kem_keypair(unsigned char *pk, unsigned char *sk)
 {
   polyvec a[SABER_K];// skpv;
 
-  //polyvec skpv;
   uint16_t skpv[SABER_K][SABER_N];
 
   unsigned char seed[SABER_SEEDBYTES];
   unsigned char noiseseed[SABER_COINBYTES];
   int32_t i,j;
+  uint16_t mod_q=SABER_Q-1;
 
 
   uint16_t res[SABER_K][SABER_N];
-  //uint16_t acc[SABER_N];
-  //uint16_t mod=SABER_Q-1;
 
   randombytes(seed, SABER_SEEDBYTES);
   shake128(seed, SABER_SEEDBYTES, seed, SABER_SEEDBYTES); // for not revealing system RNG state
@@ -80,29 +81,24 @@ void indcpa_kem_keypair(unsigned char *pk, unsigned char *sk)
 		}
 	}
 
-	MatrixVectorMul(a,skpv,res,SABER_Q-1,0);
+	MatrixVectorMul(a,skpv,res,SABER_Q-1,1);
 
-
-	  //-----now rounding
-
+	//-----now rounding
 	for(i=0;i<SABER_K;i++){ //shift right 3 bits
 		for(j=0;j<SABER_N;j++){
-			res[i][j]=res[i][j] + 4;
-			res[i][j]=(res[i][j]>>3);
+			res[i][j]=(res[i][j] + h1) & (mod_q);
+			res[i][j]=(res[i][j]>>(SABER_EQ-SABER_EP));
 		}
 	}
 
-
-
-
 	//------------------unload and pack sk=3 x (256 coefficients of 14 bits)-------
 
-	POLVECq2BS(sk,skpv);
+	POLVEC2BS(sk, skpv, SABER_Q);
 
 	//------------------unload and pack pk=256 bits seed and 3 x (256 coefficients of 11 bits)-------
 
 
-	POLVECp2BS(pk,res); // load the public-key coefficients
+	POLVEC2BS(pk, res, SABER_P); // load the public-key coefficients
 
 
 
@@ -115,8 +111,6 @@ void indcpa_kem_keypair(unsigned char *pk, unsigned char *sk)
 
 void indcpa_kem_enc(unsigned char *message_received, unsigned char *noiseseed, const unsigned char *pk, unsigned char *ciphertext)
 {
-
-
 	uint32_t i,j,k;
 	polyvec a[SABER_K];		// skpv;
 	unsigned char seed[SABER_SEEDBYTES];
@@ -129,21 +123,18 @@ void indcpa_kem_enc(unsigned char *message_received, unsigned char *noiseseed, c
 	uint16_t message[SABER_KEYBYTES*8];
 
 	uint16_t res[SABER_K][SABER_N];
-	//uint16_t acc[SABER_N];
-	//uint16_t mod=SABER_Q-1;
 	uint16_t mod_p=SABER_P-1;
+	uint16_t mod_q=SABER_Q-1;
 
 	uint16_t vprime[SABER_N];
 
-	//uint16_t ciphertext_temp[SABER_N];
 
 
-	unsigned char rec_c[SABER_RECONBYTES_KEM];
+	unsigned char msk_c[SABER_SCALEBYTES_KEM];
 
 	for(i=0;i<SABER_SEEDBYTES;i++){ // extract the seedbytes from Public Key.
 		seed[i]=pk[ SABER_POLYVECCOMPRESSEDBYTES + i];
 	}
-
 
 	GenMatrix(a, seed);
 
@@ -157,29 +148,27 @@ void indcpa_kem_enc(unsigned char *message_received, unsigned char *noiseseed, c
 		}
 	}
 
-	MatrixVectorMul(a,skpv1,res,SABER_Q-1,1);
+	MatrixVectorMul(a,skpv1,res,SABER_Q-1,0);
 
 	  //-----now rounding
 
 	for(i=0;i<SABER_K;i++){ //shift right 3 bits
 		for(j=0;j<SABER_N;j++){
-			res[i][j]=res[i][j]+ 4;
-			res[i][j]=(res[i][j]>> 3);
+			res[i][j]=( res[i][j]+ h1 ) & mod_q;
+			res[i][j]=(res[i][j]>> (SABER_EQ-SABER_EP) );
 		}
 	}
 
+	POLVEC2BS(ciphertext, res, SABER_P);
 
-
-
-	POLVECp2BS(ciphertext,res);
-
-//*******************************************************************client matrix-vector multiplication ends************************************
+//*******************client matrix-vector multiplication ends************************************
 
 	//------now calculate the v'
 
 	//-------unpack the public_key
 
-	BS2POLVECp(pk, pkcl); //pkcl is the b in the protocol
+	//pkcl is the b in the protocol
+	BS2POLVEC(pk,pkcl,SABER_P);
 
 
 
@@ -193,7 +182,11 @@ void indcpa_kem_enc(unsigned char *message_received, unsigned char *noiseseed, c
 	}
 
 	// vector-vector scalar multiplication with mod p
-	VectorMul(pkcl,skpv1,mod_p,vprime);
+	InnerProd(pkcl,skpv1,mod_p,vprime);
+
+	//addition of h1 to vprime
+	for(i=0;i<SABER_N;i++)
+		vprime[i]=vprime[i]+h1;
 
 
 	// unpack message_received;
@@ -205,27 +198,33 @@ void indcpa_kem_enc(unsigned char *message_received, unsigned char *noiseseed, c
 		}
 	}
 
-
-
 	// message encoding
 	for(i=0; i<SABER_N; i++)
 	{
-		message[i] = (message[i]<<9);
+		message[i] = (message[i]<<(SABER_EP-1));
 	}
+
 
 
 
 	for(k=0;k<SABER_N;k++)
 	{
-		vprime[k]=vprime[k]+ message[k];
+		vprime[k]=( (vprime[k] - message[k]) & (mod_p) )>>(SABER_EP-SABER_ET);
 	}
 
-	ReconDataGen(vprime,rec_c);
 
-	for(j=0;j<SABER_RECONBYTES_KEM;j++){
-		ciphertext[SABER_POLYVECCOMPRESSEDBYTES + j] = rec_c[j];
+	#if Saber_type == 1
+		SABER_pack_3bit(msk_c, vprime);
+	#elif Saber_type == 2
+		SABER_pack_4bit(msk_c, vprime);
+	#elif Saber_type == 3
+		SABER_pack_6bit(msk_c, vprime);
+	#endif
+
+
+	for(j=0;j<SABER_SCALEBYTES_KEM;j++){
+		ciphertext[SABER_POLYVECCOMPRESSEDBYTES + j] = msk_c[j];
 	}
-
 }
 
 
@@ -240,20 +239,17 @@ void indcpa_kem_dec(const unsigned char *sk, const unsigned char *ciphertext, un
 
 	uint16_t pksv[SABER_K][SABER_N];
 
-	//uint16_t recon_ar[SABER_N];
-	uint8_t recon_ar[SABER_RECONBYTES_KEM];
-	uint16_t message_dec_unpacked[SABER_KEYBYTES*8];	// one element containes on decrypted bit;
-
-
-	//uint16_t acc[SABER_N];
+	uint8_t scale_ar[SABER_SCALEBYTES_KEM];
 
 	uint16_t mod_p=SABER_P-1;
 
 	uint16_t v[SABER_N];
 
-	BS2POLVECq(sk, sksv); //sksv is the secret-key
-	BS2POLVECp(ciphertext, pksv); //pksv is the ciphertext
+	uint16_t op[SABER_N];
 
+
+	BS2POLVEC(sk, sksv, SABER_Q); //sksv is the secret-key
+	BS2POLVEC(ciphertext, pksv, SABER_P); //pksv is the ciphertext
 
 	// vector-vector scalar multiplication with mod p
 	for(i=0;i<SABER_N;i++)
@@ -265,21 +261,33 @@ void indcpa_kem_dec(const unsigned char *sk, const unsigned char *ciphertext, un
 		}
 	}
 
-	VectorMul(pksv,sksv,mod_p,v);
+	InnerProd(pksv,sksv,mod_p,v);
+
 
 	//Extraction
-	for(i=0;i<SABER_RECONBYTES_KEM;i++){
-		recon_ar[i]=ciphertext[SABER_POLYVECCOMPRESSEDBYTES+i];
+	for(i=0;i<SABER_SCALEBYTES_KEM;i++){
+		scale_ar[i]=ciphertext[SABER_POLYVECCOMPRESSEDBYTES+i];
 	}
 
+	#if Saber_type == 1
+		SABER_un_pack3bit(scale_ar, op);
+	#elif Saber_type == 2
+		SABER_un_pack4bit(scale_ar, op);
+	#elif Saber_type == 3
+		SABER_un_pack6bit(scale_ar, op);
+	#endif
 
 
-
-	Recon(v,recon_ar,message_dec_unpacked);
-
+	//addition of h1
+	for(i=0;i<SABER_N;i++){
+		v[i]= ( ( v[i] + h2 - (op[i]<<(SABER_EP-SABER_ET)) ) & (mod_p) ) >> (SABER_EP-1);
+	}
 
 	// pack decrypted message
-	POL2MSG(message_dec_unpacked, message_dec);
+
+	POL2MSG(v, message_dec);
+
+
 }
 
 void MatrixVectorMul(polyvec *a, uint16_t skpv[SABER_K][SABER_N], uint16_t res[SABER_K][SABER_N], uint16_t mod, int16_t transpose){
@@ -290,7 +298,7 @@ void MatrixVectorMul(polyvec *a, uint16_t skpv[SABER_K][SABER_N], uint16_t res[S
 	if(transpose==1){
 		for(i=0;i<SABER_K;i++){
 			for(j=0;j<SABER_K;j++){
-				pol_mul((uint16_t *)&a[j].vec[i], skpv[j], acc, SABER_Q, SABER_N,0);
+				pol_mul((uint16_t *)&a[j].vec[i], skpv[j], acc, SABER_Q, SABER_N);
 
 				for(k=0;k<SABER_N;k++){
 					res[i][k]=res[i][k]+acc[k];
@@ -305,7 +313,7 @@ void MatrixVectorMul(polyvec *a, uint16_t skpv[SABER_K][SABER_N], uint16_t res[S
 
 		for(i=0;i<SABER_K;i++){
 			for(j=0;j<SABER_K;j++){
-				pol_mul((uint16_t *)&a[i].vec[j], skpv[j], acc, SABER_Q, SABER_N,0);
+				pol_mul((uint16_t *)&a[i].vec[j], skpv[j], acc, SABER_Q, SABER_N);
 				for(k=0;k<SABER_N;k++){
 					res[i][k]=res[i][k]+acc[k];
 					res[i][k]=res[i][k]&mod; //reduction
@@ -333,7 +341,7 @@ void POL2MSG(uint16_t *message_dec_unpacked, unsigned char *message_dec){
 }
 
 
-void VectorMul(uint16_t pkcl[SABER_K][SABER_N],uint16_t skpv[SABER_K][SABER_N],uint16_t mod,uint16_t res[SABER_N]){
+void InnerProd(uint16_t pkcl[SABER_K][SABER_N],uint16_t skpv[SABER_K][SABER_N],uint16_t mod,uint16_t res[SABER_N]){
 
 
 	uint32_t j,k;
@@ -341,7 +349,7 @@ void VectorMul(uint16_t pkcl[SABER_K][SABER_N],uint16_t skpv[SABER_K][SABER_N],u
 
 	// vector-vector scalar multiplication with mod p
 	for(j=0;j<SABER_K;j++){
-		pol_mul(pkcl[j], skpv[j], acc , SABER_P, SABER_N,0);
+		pol_mul(pkcl[j], skpv[j], acc , SABER_P, SABER_N);
 
 			for(k=0;k<SABER_N;k++){
 				res[k]=res[k]+acc[k];
@@ -349,9 +357,4 @@ void VectorMul(uint16_t pkcl[SABER_K][SABER_N],uint16_t skpv[SABER_K][SABER_N],u
 				acc[k]=0; //clear the accumulator
 			}
 	}
-
-
-
-
 }
-
