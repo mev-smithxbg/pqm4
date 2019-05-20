@@ -1,19 +1,19 @@
-#ifndef API_H 
+#ifndef API_H
 #define API_H
 
-#include "params.h"
+#include <stdint.h>
 
-#define CRYPTO_ALGNAME "NTRU-KEM-HRSS17"
+#define CRYPTO_SECRETKEYBYTES 1450
+#define CRYPTO_PUBLICKEYBYTES 1138
+#define CRYPTO_CIPHERTEXTBYTES 1138
+#define CRYPTO_BYTES 32
 
-#define CRYPTO_SECRETKEYBYTES NTRU_SECRETKEYBYTES
-#define CRYPTO_PUBLICKEYBYTES NTRU_PUBLICKEYBYTES
-#define CRYPTO_CIPHERTEXTBYTES NTRU_CIPHERTEXTBYTES
-#define CRYPTO_BYTES NTRU_SHAREDKEYBYTES
+#define CRYPTO_ALGNAME "NTRU-HRSS701"
 
-int crypto_kem_keypair(unsigned char *pk, unsigned char *sk);
+int crypto_kem_keypair(uint8_t *pk, uint8_t *sk);
 
-int crypto_kem_enc(unsigned char *c, unsigned char *k, const unsigned char *pk);
+int crypto_kem_enc(uint8_t *c, uint8_t *k, const uint8_t *pk);
 
-int crypto_kem_dec(unsigned char *k, const unsigned char *c, const unsigned char *sk);
+int crypto_kem_dec(uint8_t *k, const uint8_t *c, const uint8_t *sk);
 
 #endif
