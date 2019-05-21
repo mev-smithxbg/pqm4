@@ -2,8 +2,7 @@
 #define PARAMS_H
 
 #define NEWHOPE_N 1024
-
-#define NEWHOPE_Q 12289 
+#define NEWHOPE_Q 12289
 #define NEWHOPE_K 8           /* used in noise sampling */
 
 #define NEWHOPE_SYMBYTES 32   /* size of shared key, seeds/coins, and hashes */
